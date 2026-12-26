@@ -103,9 +103,16 @@ staging or self-hosted instances.
 | `get_link_page_flow` | Read published + draft link-page (link-in-bio) config. |
 | `update_link_page_draft` | Replace the link-page draft (header, icon links, link list, theme). |
 | `publish_link_page_flow` | Promote the link-page draft live (appmate.cloud/p/{appSlug}). |
-| `get_legal_flow` | Read published + draft privacy-policy/terms config + public URLs. |
-| `update_legal_draft` | Replace the legal draft — structured facts (entity, processors, declarations, platform capabilities). Returns `warnings`. NOT legal advice. |
+| `get_legal_flow` | Read published + draft privacy-policy/terms answers + public URLs + draft `revision`. |
+| `update_legal_draft` | Replace the answers behind the draft. Unknown fields are rejected, never dropped. NOT legal advice. |
+| `get_legal_document` | Read a complete document and each of its sections (draft, live, or any past version). |
+| `edit_legal_document` | Add, reword, hide, move or remove sections; switch between Guided, Advanced and Custom. |
+| `set_custom_legal_document` | Submit a complete Markdown document. |
+| `validate_legal_draft` | Unsupported content + likely contradictions, with suggested corrections. |
+| `preview_legal_draft` | Private 24-hour links to the draft, rendered like the public page. |
+| `compare_legal_draft` | What publishing would change. |
 | `publish_legal_flow` | Publish; stamps today's date, freezes the version, returns { privacy, terms } URLs. |
+| `list_legal_versions` / `restore_legal_version` | Version history; copy an earlier version into the draft. |
 | `get_app_store_privacy_declaration` | Derive the App Store "App Privacy" answers from the config; each entry names the processor that caused it. |
 | `get_retention_messaging_flow` | Read published + draft Apple Retention Messaging config + the per-app endpoint URL to register with Apple. |
 | `update_retention_messaging_draft` | Replace the retention-messaging draft — a catalog of messages (header/body/bullets) + selection rules (productIds/locales → message). |

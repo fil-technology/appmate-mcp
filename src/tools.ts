@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiFetch, apiFetchText, type ApiConfig } from "./api-client.js";
+import { LEGAL_TOOLS } from "./legal-tools.js";
 
 // Tool definitions for the MCP server. Each tool has:
 //   - name + description (what the LLM sees)
@@ -838,7 +839,7 @@ export const getLegalFlow: ToolDef<
 > = {
   name: "get_legal_flow",
   description:
-    "Read the published + draft legal (privacy policy + terms) config for an app, plus the public URLs. The page is composed from structured facts (entity, processors, declarations, platform capabilities) — not free text.",
+    "Read the published + draft legal (privacy policy + terms) config for an app, plus the public URLs and the draft `revision`. This is the questionnaire data; use get_legal_document to read the documents themselves.",
   inputSchema: z.object({ appIdOrSlug: z.string().min(1) }),
   handler: (input, cfg) =>
     apiFetch(
@@ -848,49 +849,75 @@ export const getLegalFlow: ToolDef<
     ),
 };
 
-export const updateLegalDraft: ToolDef<typeof updateDraftInput> = {
+const updateLegalInput = updateDraftInput
+  .extend({
+    expectedRevision: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("draft.revision from get_legal_flow. Recommended: the call fails with 409 instead of overwriting a newer edit."),
+  })
+  .strict();
+
+export const updateLegalDraft: ToolDef<typeof updateLegalInput> = {
   name: "update_legal_draft",
   description: [
-    "Replace the draft legal config. Body MUST be a full config object (type: 'legal'). This produces a privacy policy + terms from FACTS — it is NOT legal advice, and must not be presented as such. AppMate never infers processors; the owner states them.",
+    "Replace the ANSWERS behind the draft privacy policy + terms. Body MUST be a full config object (type: 'legal'). The pages are generated from these facts — this is NOT legal advice, and must not be presented as such. AppMate never infers processors; the owner states them.",
+    "For free-form text use edit_legal_document (sections) or set_custom_legal_document (a whole document): unknown fields here are rejected with 422 and nothing is saved.",
     "",
     "Shape:",
     "  {",
     "    type: 'legal',",
-    "    entity: { name, contactEmail?, jurisdiction? },",
-    "    effectiveDate?: 'YYYY-MM-DD',           // stamped to today on publish if omitted",
-    "    localData?: { enabled, items: [ '…what never leaves the device' ] },",
+    "    generator?: 2,                          // updated wording + topics + permissions; absent = original wording",
+    "    entity: { name /* legal person or company */, productName? /* the app */, legalForm?: 'individual'|'company', registrationNumber?, address?, contactEmail?, jurisdiction? },",
+    "    localData?: { enabled, items: [ '…' ], staysOnDevice? },   // staysOnDevice: true only if none of it is ever sent",
     "    processors: [ { id, purpose?, receives?, name?, privacyUrl? } ],  // id = preset or custom slug",
     "    platformData?: { healthkit?: {read,write}, notifications?: 'local'|'push', icloud?, location?: 'none'|'whenInUse'|'always', camera?, photos?, contacts?, microphone? },",
-    "    declarations: { sellsData, advertising, analytics, tracking, profiling },   // the negative claims",
+    "    permissions?: [ { name, purpose, ifDeclined? } ],",
+    "    topics?: { [topic]: { enabled, option?, items?: [string], details?: markdown } },",
+    "      // privacy: between-devices (option end-to-end|in-transit), developer-data (option some|none), network, retention, legal-bases, transfers, rights, security, children",
+    "      // terms: direct-download, licence, permitted-use (both|personal), subscriptions (app-store|google-play|both-stores|direct), lifetime, cross-platform, acceptable-use, intellectual-property, third-party-licences, availability, termination, liability, consumer-rights, governing-law, severability",
+    "    declarations: { sellsData, advertising, analytics, tracking, profiling },   // false = “we do not …” is stated",
     "    childrenDirected?, medicalDisclaimer?,",
     "    terms?: { enabled, appleStandardEula?, customClauses?: [ {heading, body} ] },",
-    "    locales?, hero?",
+    "    documents?,                             // Advanced/Custom content; manage it with edit_legal_document",
+    "    locales?, hero?, colorScheme?",
     "  }",
     "",
-    "Known processor presets (name the id; purpose/receives fill in automatically): revenuecat, superwall, firebase, amplitude, posthog, sentry, mixpanel, appmate. On-device-only capabilities (local storage, on-device HealthKit/location) are NOT 'collection'. Returns { ok, warnings } — heed the warnings (missing contactEmail, unknown processor id, a cancel flow but no processors, future effectiveDate).",
+    "Known processor presets (name the id; purpose/receives fill in automatically): revenuecat, superwall, firebase, amplitude, posthog, sentry, mixpanel, appmate. On-device-only capabilities (local storage, on-device HealthKit/location) are NOT 'collection'.",
+    "Returns { ok, revision, warnings, issues, preserved }. `preserved` lists generator / topics / permissions / documents / entity fields you left out and that were kept; send them explicitly to change them.",
   ].join("\n"),
-  inputSchema: updateDraftInput,
+  inputSchema: updateLegalInput,
   handler: (input, cfg) =>
     apiFetch(
       cfg,
       "PUT",
-      `/api/v1/apps/${encodeURIComponent(input.appIdOrSlug)}/flows/legal`,
+      `/api/v1/apps/${encodeURIComponent(input.appIdOrSlug)}/flows/legal${
+        input.expectedRevision ? `?expectedRevision=${encodeURIComponent(input.expectedRevision)}` : ""
+      }`,
       input.config,
     ),
 };
 
-export const publishLegalFlow: ToolDef<
-  z.ZodObject<{ appIdOrSlug: z.ZodString }>
-> = {
+const publishLegalInput = z.strictObject({
+  appIdOrSlug: z.string().min(1),
+  expectedRevision: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("The draft revision that was reviewed. Publishing fails with 409 if the draft changed since — use it whenever someone approved a draft."),
+});
+export const publishLegalFlow: ToolDef<typeof publishLegalInput> = {
   name: "publish_legal_flow",
   description:
-    "Publish the draft legal policy. Stamps the effective date to today, freezes this version immutably (prior versions stay at /legal/{appSlug}/v/{n}), and returns both public URLs { privacy, terms }. A published page is never silently rewritten.",
-  inputSchema: z.object({ appIdOrSlug: z.string().min(1) }),
-  handler: (input, cfg) =>
+    "Publish the draft privacy policy + terms. This changes live legal pages: get the owner's approval first (preview_legal_draft, compare_legal_draft). Stamps the effective date to today, freezes this version (prior versions stay at /legal/{appSlug}/v/{n}), and returns the public URLs plus any remaining consistency `issues`.",
+  inputSchema: publishLegalInput,
+  handler: ({ appIdOrSlug, ...body }, cfg) =>
     apiFetch(
       cfg,
       "POST",
-      `/api/v1/apps/${encodeURIComponent(input.appIdOrSlug)}/flows/legal/publish`,
+      `/api/v1/apps/${encodeURIComponent(appIdOrSlug)}/flows/legal/publish`,
+      body,
     ),
 };
 
@@ -2170,4 +2197,5 @@ export const ALL_TOOLS = [
   updateShortLink,
   updateWaitlistDraft,
   updateWishlistDraft,
+  ...LEGAL_TOOLS,
 ] as const;

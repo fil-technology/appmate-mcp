@@ -182,6 +182,9 @@ function zodToJsonSchema(schema: z.ZodTypeAny): JsonSchema {
   if (schema instanceof z.ZodRecord) {
     return { type: "object", additionalProperties: true };
   }
+  if (schema instanceof z.ZodArray) {
+    return { type: "array", items: zodToJsonSchema(schema.element) };
+  }
   if (schema instanceof z.ZodUnknown || schema instanceof z.ZodAny) {
     return {};
   }
